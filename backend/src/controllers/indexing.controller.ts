@@ -25,7 +25,7 @@ const IGNORED_PATHS = [
 ];
 
 // Number of source files processed per memory-flush iteration
-const FILE_BATCH_SIZE = 5;
+const FILE_BATCH_SIZE = 3;
 
 /**
  * POST /api/indexing/start
@@ -230,6 +230,11 @@ export async function startIndexing(req: Request, res: Response): Promise<void> 
         const storedBatchVectors = await embedAndStoreChunks(batchChunks);
         totalVectorsStored += storedBatchVectors;
       }
+
+      // Release processed file contents immediately so V8 GC can reclaim memory
+      fileBatch.forEach((file) => {
+        file.content = '';
+      });
 
       // Yield V8 event loop for 50ms so Garbage Collector reclaims memory between file batches
       await new Promise((resolve) => setTimeout(resolve, 50));

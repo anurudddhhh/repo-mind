@@ -115,57 +115,62 @@ export async function chunkSingleFile(
     return fallbackLineChunking(file, repositoryId);
   }
 
-  // 1. Extract file-level dependencies (imports/requires/from statements)
-  const fileDependencies = extractDependencies(tree.rootNode, file.content, language);
+  try {
+    // 1. Extract file-level dependencies (imports/requires/from statements)
+    const fileDependencies = extractDependencies(tree.rootNode, file.content, language);
 
-  // 2. Extract semantic code blocks
-  const semanticNodes = extractSemanticNodes(tree.rootNode, file.content, language);
+    // 2. Extract semantic code blocks
+    const semanticNodes = extractSemanticNodes(tree.rootNode, file.content, language);
 
-  // If no functions/classes were found (e.g. simple configuration or single script), use fallback
-  if (semanticNodes.length === 0) {
-    const lineChunks = fallbackLineChunking(file, repositoryId);
-    // Even fallback chunks benefit from having file-level dependencies attached!
-    return lineChunks.map((c) => ({ ...c, dependencies: fileDependencies }));
-  }
-
-  // Convert AST nodes to structured ChunkData objects
-  const chunks: ChunkData[] = [];
-  let chunkIndex = 0;
-
-  for (const node of semanticNodes) {
-    const linesCount = node.endLine - node.startLine + 1;
-
-    // Attach extracted file dependencies to each semantic chunk
-    const chunkDeps = Array.from(new Set([...node.dependencies, ...fileDependencies]));
-
-    // If an individual function/class is excessively long (> 150 lines), split it into sub-chunks
-    if (linesCount > MAX_CHUNK_LINES) {
-      const subChunks = splitLargeNode(node, file, repositoryId, chunkIndex);
-      // Map dependencies onto sub-chunks
-      chunks.push(...subChunks.map((sc) => ({ ...sc, dependencies: chunkDeps })));
-      chunkIndex += subChunks.length;
-    } else {
-      chunks.push({
-        id: buildChunkId(repositoryId, file.path, chunkIndex),
-        chunkType: node.chunkType,
-        name: node.name,
-        content:
-          buildChunkHeader(file.path, node.name, node.chunkType, node.startLine, node.endLine) +
-          '\n' +
-          node.content,
-        filePath: file.path,
-        chunkIndex,
-        startLine: node.startLine,
-        endLine: node.endLine,
-        language,
-        dependencies: chunkDeps,
-        repositoryId,
-      });
-      chunkIndex++;
+    // If no functions/classes were found (e.g. simple configuration or single script), use fallback
+    if (semanticNodes.length === 0) {
+      const lineChunks = fallbackLineChunking(file, repositoryId);
+      // Even fallback chunks benefit from having file-level dependencies attached!
+      return lineChunks.map((c) => ({ ...c, dependencies: fileDependencies }));
     }
-  }
 
-  return chunks;
+    // Convert AST nodes to structured ChunkData objects
+    const chunks: ChunkData[] = [];
+    let chunkIndex = 0;
+
+    for (const node of semanticNodes) {
+      const linesCount = node.endLine - node.startLine + 1;
+
+      // Attach extracted file dependencies to each semantic chunk
+      const chunkDeps = Array.from(new Set([...node.dependencies, ...fileDependencies]));
+
+      // If an individual function/class is excessively long (> 150 lines), split it into sub-chunks
+      if (linesCount > MAX_CHUNK_LINES) {
+        const subChunks = splitLargeNode(node, file, repositoryId, chunkIndex);
+        // Map dependencies onto sub-chunks
+        chunks.push(...subChunks.map((sc) => ({ ...sc, dependencies: chunkDeps })));
+        chunkIndex += subChunks.length;
+      } else {
+        chunks.push({
+          id: buildChunkId(repositoryId, file.path, chunkIndex),
+          chunkType: node.chunkType,
+          name: node.name,
+          content:
+            buildChunkHeader(file.path, node.name, node.chunkType, node.startLine, node.endLine) +
+            '\n' +
+            node.content,
+          filePath: file.path,
+          chunkIndex,
+          startLine: node.startLine,
+          endLine: node.endLine,
+          language,
+          dependencies: chunkDeps,
+          repositoryId,
+        });
+        chunkIndex++;
+      }
+    }
+
+    return chunks;
+  } finally {
+    // Free WASM linear memory allocated for this file's syntax tree immediately
+    tree.delete?.();
+  }
 }
 
 // =============================================================================

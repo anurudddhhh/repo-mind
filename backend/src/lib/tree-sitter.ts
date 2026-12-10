@@ -28,6 +28,7 @@ export interface SyntaxNode {
 
 export interface Tree {
   rootNode: SyntaxNode;
+  delete?(): void;
 }
 
 export interface ParserInstance {

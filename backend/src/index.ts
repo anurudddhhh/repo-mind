@@ -94,7 +94,21 @@ app.use(
   })
 );
 
-app.use(compression());
+app.use(
+  compression({
+    filter: (req, res) => {
+      if (
+        req.headers['x-no-compression'] ||
+        req.path.startsWith('/api/indexing/start') ||
+        req.path.startsWith('/api/chat') ||
+        req.headers.accept?.includes('text/event-stream')
+      ) {
+        return false;
+      }
+      return compression.filter(req, res);
+    },
+  })
+);
 app.use(morgan(NODE_ENV === 'development' ? 'dev' : 'combined'));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));

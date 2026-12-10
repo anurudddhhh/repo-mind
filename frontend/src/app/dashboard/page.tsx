@@ -101,6 +101,7 @@ export default function DashboardPage() {
   const [repoUrl, setRepoUrl] = useState('');
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasFetchError, setHasFetchError] = useState(false);
   const [isIndexing, setIsIndexing] = useState(false);
   const [indexingStatus, setIndexingStatus] = useState<IndexingProgress | null>(null);
   const [error, setError] = useState('');
@@ -119,17 +120,39 @@ export default function DashboardPage() {
     }
   }, [isAuthenticated, router]);
 
-  const fetchRepositories = useCallback(async () => {
-    try {
-      const data = await repositoryApi.getRepositories();
-      setRepositories(data);
-      return data;
-    } catch (err) {
-      console.error('Failed to fetch repositories:', err);
-      return [];
-    } finally {
-      setIsLoading(false);
+  const fetchRepositories = useCallback(async (maxRetries: number = 2) => {
+    setHasFetchError(false);
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        const data = await repositoryApi.getRepositories();
+        setRepositories(data);
+        setHasFetchError(false);
+        setIsLoading(false);
+        return data;
+      } catch (err: unknown) {
+        const statusCode =
+          typeof err === 'object' &&
+          err !== null &&
+          'response' in err &&
+          typeof (err as { response?: { status?: number } }).response?.status === 'number'
+            ? (err as { response: { status: number } }).response.status
+            : undefined;
+
+        const isLastAttempt = attempt === maxRetries || statusCode === 401 || statusCode === 403;
+        if (isLastAttempt) {
+          console.error('Failed to fetch repositories:', err);
+          setHasFetchError(true);
+          setIsLoading(false);
+          return null;
+        }
+        // Wait briefly for backend cold wake-up or Neon pool connection before retrying
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
     }
+
+    setIsLoading(false);
+    return null;
   }, []);
 
   useEffect(() => {
@@ -219,7 +242,7 @@ export default function DashboardPage() {
       // delay can take 200-800ms before getRepositories() returns the newly committed repository.
       let reposList: Repository[] = [];
       for (let attempt = 1; attempt <= 5; attempt++) {
-        reposList = await fetchRepositories();
+        reposList = (await fetchRepositories(0)) ?? [];
         const found = targetFullName && reposList.some(
           (r) => r.fullName.toLowerCase() === targetFullName && r.indexingStatus === 'COMPLETED'
         );
@@ -269,7 +292,7 @@ export default function DashboardPage() {
       }
 
       // If finished, refresh list anyway
-      const freshRepos = await fetchRepositories();
+      const freshRepos = (await fetchRepositories(1)) ?? [];
       const isDone = freshRepos.some(r => r.fullName.toLowerCase() === targetFullName && r.indexingStatus === 'COMPLETED');
 
       if (isDone) {
@@ -485,6 +508,26 @@ export default function DashboardPage() {
             <div className="flex flex-col items-center justify-center py-16 text-foreground-muted gap-2">
               <Loader2 size={24} className="animate-spin" />
               <p className="text-sm">Loading your repositories...</p>
+            </div>
+          ) : hasFetchError && repositories.length === 0 ? (
+            <div className="text-center py-16 border-2 border-dashed border-border rounded-2xl bg-panel/50 space-y-3">
+              <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-border text-foreground">
+                <AlertCircle size={22} />
+              </div>
+              <h3 className="text-base font-semibold text-foreground">Server is waking up</h3>
+              <p className="text-foreground-muted text-sm max-w-sm mx-auto">
+                Could not load your repositories yet. Click retry in a few seconds.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLoading(true);
+                  fetchRepositories(2);
+                }}
+                className="px-4 py-2 bg-primary text-primary-foreground text-sm font-medium rounded-xl hover:bg-foreground/90 transition-colors"
+              >
+                Retry Loading
+              </button>
             </div>
           ) : repositories.length === 0 ? (
             <div className="text-center py-16 border-2 border-dashed border-border rounded-2xl bg-panel/50">

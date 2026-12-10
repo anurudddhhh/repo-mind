@@ -37,7 +37,7 @@ export async function getRepositories(req: Request, res: Response): Promise<void
       },
     });
 
-    const THIRTY_SECONDS_AGO = new Date(Date.now() - 30 * 1000);
+    const FIVE_MINUTES_AGO = new Date(Date.now() - 5 * 60 * 1000);
 
     const safeRepositories = await Promise.all(
       repositories.map(async (repo) => {
@@ -46,15 +46,28 @@ export async function getRepositories(req: Request, res: Response): Promise<void
         const chunkCount = repo._count.codeChunks;
 
         if (status === IndexingStatus.PROCESSING) {
-          // Condition 1: Job explicitly completed
-          if (latestJob?.status === 'COMPLETED' || chunkCount > 0) {
-            // Check if there is a job actively started in the last 30 seconds
-            const isActivelyStreaming = latestJob && latestJob.startedAt > THIRTY_SECONDS_AGO && latestJob.status === 'PROCESSING';
+          if (latestJob?.status === 'FAILED') {
+            status = IndexingStatus.FAILED;
+          } else if (latestJob?.status === 'COMPLETED') {
+            status = IndexingStatus.COMPLETED;
 
-            if (!isActivelyStreaming && chunkCount > 0) {
+            prisma.repository
+              .update({
+                where: { id: repo.id },
+                data: {
+                  indexingStatus: IndexingStatus.COMPLETED,
+                  lastIndexedAt: new Date(),
+                },
+              })
+              .catch(() => {});
+          } else if (chunkCount > 0) {
+            // Only treat as stalled-but-usable if the job started over 5 minutes ago
+            const isActivelyStreaming =
+              latestJob && latestJob.startedAt > FIVE_MINUTES_AGO && latestJob.status === 'PROCESSING';
+
+            if (!isActivelyStreaming) {
               status = IndexingStatus.COMPLETED;
 
-              // Async update DB flag to COMPLETED
               prisma.repository
                 .update({
                   where: { id: repo.id },

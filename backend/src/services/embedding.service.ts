@@ -7,8 +7,8 @@ import { generateEmbeddings } from '../lib/huggingface';
 import { upsertVectors, VectorRecord, ChunkMetadata } from '../lib/pinecone';
 import { logger } from '../lib/logger';
 
-// Reduced micro-batch size to keep RAM usage bounded under 512 MB ceiling
-const EMBEDDING_MICRO_BATCH_SIZE = 8;
+// Micro-batch size of 2 prevents ONNX tensor memory spikes and long padding overhead under 512 MB RAM
+const EMBEDDING_MICRO_BATCH_SIZE = 2;
 
 /**
  * Generate embeddings for all chunks and stream them immediately to Pinecone in micro-batches.
