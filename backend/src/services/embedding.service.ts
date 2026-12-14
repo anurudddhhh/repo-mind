@@ -7,11 +7,12 @@ import { generateEmbeddings } from '../lib/huggingface';
 import { upsertVectors, VectorRecord, ChunkMetadata } from '../lib/pinecone';
 import { logger } from '../lib/logger';
 
-// Micro-batch size of 2 prevents ONNX tensor memory spikes and long padding overhead under 512 MB RAM
-const EMBEDDING_MICRO_BATCH_SIZE = 2;
+// Embed chunks 1-by-1 (eliminates padding waste and keeps ONNX RAM low) and upsert in groups of 16
+const EMBEDDING_MICRO_BATCH_SIZE = 1;
+const PINECONE_UPSERT_GROUP_SIZE = 16;
 
 /**
- * Generate embeddings for all chunks and stream them immediately to Pinecone in micro-batches.
+ * Generate embeddings for all chunks and stream them to Pinecone in bounded upsert groups.
  * Returns the total number of vectors successfully stored.
  */
 export async function embedAndStoreChunks(
@@ -26,13 +27,14 @@ export async function embedAndStoreChunks(
   logger.info('🔢 [Embedding] Starting memory-optimized embedding pipeline', {
     totalChunks: chunks.length,
     microBatchSize: EMBEDDING_MICRO_BATCH_SIZE,
+    upsertGroupSize: PINECONE_UPSERT_GROUP_SIZE,
   });
 
   let totalStoredVectors = 0;
 
-  // Process and stream in micro-batches to allow V8 Garbage Collector to reclaim RAM
-  for (let i = 0; i < chunks.length; i += EMBEDDING_MICRO_BATCH_SIZE) {
-    const batch = chunks.slice(i, i + EMBEDDING_MICRO_BATCH_SIZE);
+  // Process embeddings in groups of 16 so Pinecone gets fewer HTTP calls while RAM stays bounded
+  for (let i = 0; i < chunks.length; i += PINECONE_UPSERT_GROUP_SIZE) {
+    const batch = chunks.slice(i, i + PINECONE_UPSERT_GROUP_SIZE);
     const texts = batch.map((chunk) => chunk.content);
 
     try {
@@ -66,28 +68,28 @@ export async function embedAndStoreChunks(
         });
       }
 
-      // Stream micro-batch vectors immediately to Pinecone instead of accumulating in memory
+      // Upsert up to 16 vectors in a single Pinecone request instead of 1 request per 2 chunks
       if (batchVectors.length > 0) {
         await upsertVectors(batchVectors);
         totalStoredVectors += batchVectors.length;
       }
 
       // Report progress
-      const processed = Math.min(i + EMBEDDING_MICRO_BATCH_SIZE, chunks.length);
+      const processed = Math.min(i + PINECONE_UPSERT_GROUP_SIZE, chunks.length);
       if (onProgress) {
         onProgress(processed, chunks.length);
       }
 
-      logger.debug(`🔢 [Embedding] Micro-batch complete: stored ${processed}/${chunks.length}`);
+      logger.debug(`🔢 [Embedding] Upsert group complete: stored ${processed}/${chunks.length}`);
 
-      // Yield event loop for 100ms to let Node V8 GC sweep memory and let SSE keep-alive interval execute
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // Yield event loop briefly to let Node V8 GC sweep memory and keep SSE heartbeat responsive
+      await new Promise((resolve) => setTimeout(resolve, 40));
     } catch (error) {
       logger.error('❌ [Embedding] Micro-batch embedding failed', {
         batchStart: i,
         error: error instanceof Error ? error.message : String(error),
       });
-      // Continue with next micro-batch instead of aborting the entire pipeline
+      // Continue with next group instead of aborting the entire pipeline
     }
   }
 

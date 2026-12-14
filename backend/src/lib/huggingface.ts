@@ -54,8 +54,8 @@ async function getPipeline(): Promise<FeatureExtractionFn> {
 export async function generateEmbedding(text: string): Promise<number[]> {
   try {
     const pipe = await getPipeline();
-    // Truncate to ~2,000 characters to match model context ceiling
-    const truncated = text.slice(0, 2000);
+    // Truncate to ~1,000 characters (~256 tokens, matching all-MiniLM-L6-v2's native context ceiling)
+    const truncated = text.slice(0, 1000);
 
     const output = await pipe(truncated, { pooling: 'mean', normalize: true });
     const result = Array.from(output.data);
@@ -75,12 +75,12 @@ export async function generateEmbedding(text: string): Promise<number[]> {
  */
 export async function generateEmbeddings(
   texts: string[],
-  batchSize: number = 8
+  batchSize: number = 1
 ): Promise<number[][]> {
   const allEmbeddings: number[][] = [];
 
   for (let i = 0; i < texts.length; i += batchSize) {
-    const batch = texts.slice(i, i + batchSize).map((t) => t.slice(0, 2000));
+    const batch = texts.slice(i, i + batchSize).map((t) => t.slice(0, 1000));
 
     try {
       const pipe = await getPipeline();
@@ -94,13 +94,15 @@ export async function generateEmbeddings(
         allEmbeddings.push(Array.from(flatArray.subarray(start, end)));
       }
 
-      if (texts.length > batchSize) {
+      if (texts.length > batchSize && ((i + batchSize) % 4 === 0 || i + batchSize >= texts.length)) {
         const progress = Math.min(i + batchSize, texts.length);
         logger.debug(`🔢 [Xenova] Embedded micro-batch ${progress}/${texts.length} texts`);
       }
 
-      // Yield event loop & force GC pause between micro-batches to keep memory under 512 MB
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // Periodically yield event loop so GC & SSE keepalive timers run smoothly
+      if ((i / batchSize + 1) % 4 === 0 || i + batchSize >= texts.length) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
     } catch (error) {
       logger.error('❌ [Xenova] Micro-batch embedding failed', {
         batchStart: i,

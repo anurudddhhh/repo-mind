@@ -24,8 +24,8 @@ const IGNORED_PATHS = [
   'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml'
 ];
 
-// Number of source files processed per memory-flush iteration
-const FILE_BATCH_SIZE = 3;
+// Number of source files processed per memory-flush iteration (safe with tree.delete() + batch=1 embeddings)
+const FILE_BATCH_SIZE = 5;
 
 /**
  * POST /api/indexing/start
